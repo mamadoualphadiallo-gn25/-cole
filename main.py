@@ -47,10 +47,28 @@ class Store:
         return r[0] if r else None
     def set_grade(self,st,su,pe,n):
         self.c.execute("INSERT INTO grades(student_id,subject_id,period_id,note) VALUES(?,?,?,?) ON CONFLICT(student_id,subject_id,period_id) DO UPDATE SET note=excluded.note",(st,su,pe,n)); self.c.commit()
-    def average(self,st,cl,pe):
+    def _weighted_average(self,st,cl,pe):
         rows=self.c.execute("SELECT g.note,s.coefficient FROM grades g JOIN subjects s ON s.id=g.subject_id WHERE g.student_id=? AND s.classe=? AND g.period_id=? AND g.note IS NOT NULL",(st,cl,pe)).fetchall()
         total=sum(float(x["coefficient"]) for x in rows)
         return round(sum(float(x["note"])*float(x["coefficient"]) for x in rows)/total,2) if total else None
+    def average(self,st,cl,pe):
+        period=self.c.execute("SELECT nom FROM periods WHERE id=?",(pe,)).fetchone()
+        name=period["nom"] if period else ""
+        groups={
+            "Trimestre 1":["Octobre","Novembre","Décembre"],
+            "Trimestre 2":["Janvier","Février","Mars"],
+            "Trimestre 3":["Avril","Mai","Juin"],
+            "Note Finale":["Trimestre 1","Trimestre 2","Trimestre 3"]
+        }
+        if name in groups:
+            vals=[]
+            for label in groups[name]:
+                p=self.c.execute("SELECT id FROM periods WHERE nom=?",(label,)).fetchone()
+                if p:
+                    value=self.average(st,cl,p["id"]) if label.startswith("Trimestre") else self._weighted_average(st,cl,p["id"])
+                    if value is not None: vals.append(value)
+            return round(sum(vals)/len(vals),2) if vals else None
+        return self._weighted_average(st,cl,pe)
 
 class Window(QMainWindow):
     def __init__(self):
@@ -209,7 +227,7 @@ class Window(QMainWindow):
         self.res_table.setColumnCount(6); self.res_table.setHorizontalHeaderLabels(heads); self.res_table.setRowCount(len(data)); rank=0
         for i,(st,a) in enumerate(data):
             if a is not None:rank+=1
-            decision=("Admis(e)" if a>=10 else "Ajourné(e)") if a is not None else "Non évalué"
+            decision=("Admis(e)" if a>=5 else "Ajourné(e)") if a is not None else "Non évalué"
             vals=[str(rank) if a is not None else "—",st["matricule"] or "",st["nom"],st["prenom"],"" if a is None else f"{a:.2f}",decision]
             for j,v in enumerate(vals):self.res_table.setItem(i,j,QTableWidgetItem(v))
         self.res_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
